@@ -1,22 +1,33 @@
-import { useEffect, useState } from "react";
-import api from "./services/api";
+import { Navigate, Route, Routes } from "react-router-dom";
+import AppLayout from "./components/AppLayout.jsx";
+import ProtectedRoute from "./components/ProtectedRoute.jsx";
+import AuthPage from "./pages/AuthPage.jsx";
+import DashboardPage from "./pages/DashboardPage.jsx";
+import SubjectsPage from "./pages/SubjectsPage.jsx";
+import PlannerPage from "./pages/PlannerPage.jsx";
+import CalendarPage from "./pages/CalendarPage.jsx";
+import PomodoroPage from "./pages/PomodoroPage.jsx";
+import ProgressPage from "./pages/ProgressPage.jsx";
 
-function App() {
-  const [message, setMessage] = useState("Connecting...");
-
-  useEffect(() => {
-    api
-      .get("/health")
-      .then((res) => setMessage(`${res.data.status} | ${res.data.database}`))
-      .catch(() => setMessage("Backend not reachable"));
-  }, []);
-
+export default function App() {
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-slate-100">
-      <h1 className="text-4xl font-bold text-indigo-600">PlanSmart</h1>
-      <p className="mt-4 text-slate-700">{message}</p>
-    </div>
+    <Routes>
+      <Route path="/login" element={<AuthPage />} />
+      <Route
+        element={
+          <ProtectedRoute>
+            <AppLayout />
+          </ProtectedRoute>
+        }
+      >
+        <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/subjects" element={<SubjectsPage />} />
+        <Route path="/planner" element={<PlannerPage />} />
+        <Route path="/calendar" element={<CalendarPage />} />
+        <Route path="/pomodoro" element={<PomodoroPage />} />
+        <Route path="/progress" element={<ProgressPage />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+    </Routes>
   );
 }
-
-export default App;

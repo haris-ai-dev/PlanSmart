@@ -1,1 +1,49 @@
 @import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --color-ink: #1b2733;
+  --color-canvas: #f2f4f6;
+  --color-line: #dce1e7;
+  --color-muted: #5b6876;
+  --color-brand-50: #e8f4f2;
+  --color-brand-100: #cfe8e4;
+  --color-brand-600: #0f6b63;
+  --color-brand-700: #0b564f;
+  --color-pending: #3b5b8c;
+  --color-danger: #b42318;
+}
+
+@layer base {
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-brand-600);
+    outline-offset: 2px;
+  }
+}
+
+/* FullCalendar theme alignment */
+.fc {
+  --fc-border-color: var(--color-line);
+  --fc-today-bg-color: #eef6f5;
+  --fc-button-bg-color: #fff;
+  --fc-button-border-color: var(--color-line);
+  --fc-button-text-color: var(--color-ink);
+  --fc-button-hover-bg-color: var(--color-canvas);
+  --fc-button-hover-border-color: var(--color-line);
+  --fc-button-active-bg-color: var(--color-brand-600);
+  --fc-button-active-border-color: var(--color-brand-600);
+  font-size: 0.875rem;
+}
+.fc .fc-toolbar-title { font-size: 1.05rem; font-weight: 600; }
+.fc .fc-button { text-transform: capitalize; font-weight: 500; box-shadow: none !important; }
+.fc .fc-button-primary:not(:disabled).fc-button-active { color: #fff; }
+.fc .fc-event { cursor: pointer; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
