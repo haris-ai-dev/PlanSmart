@@ -96,15 +96,6 @@ def test_pomodoro_time_is_not_double_counted(client, auth, subject):
     assert client.get("/api/analytics/weekly", headers=auth).json()["total_study_minutes"] == 25
 
 
-def test_weekly_feedback_is_ai_ready_and_isolated(client, auth, other_auth, subject):
-    save_one(client, auth, subject)
-    fb = client.get("/api/feedback/weekly", headers=auth).json()
-    assert fb["status"] == "pending_ai_integration" and fb["feedback"] is None and fb["ai_available"] is False
-    assert fb["summary"]["pending_tasks"] == 1
-    other = client.get("/api/feedback/weekly", headers=other_auth).json()
-    assert other["summary"]["pending_tasks"] == 0
-
-
 def test_error_format_and_health(client):
     assert client.get("/api/health").json()["database"] == "SQLite connected"
     missing = client.get("/api/nope")

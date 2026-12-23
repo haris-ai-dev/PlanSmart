@@ -1,6 +1,8 @@
-from datetime import date
+from datetime import date, datetime
 
 from pydantic import BaseModel
+
+from app.schemas.ai import AIFeedbackReport
 
 
 class DailyStat(BaseModel):
@@ -36,7 +38,11 @@ class WeeklyAnalytics(BaseModel):
 
 class WeeklyFeedback(BaseModel):
     week_start: date
-    status: str  # "available" | "pending_ai_integration"
+    status: str  # "available"
     ai_available: bool
-    feedback: str | None
+    stale: bool  # True when study data changed after the report was generated
+    generated_at: datetime | None
+    provider: str | None
+    model: str | None
+    report: AIFeedbackReport
     summary: WeeklyAnalytics

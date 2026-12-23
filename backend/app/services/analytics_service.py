@@ -9,8 +9,7 @@ from app.core import clock
 from app.models import (
     PomodoroSession, PomodoroType, SessionStatus, StudySession, Subject, Task, TaskStatus, WeeklyProgress,
 )
-from app.schemas.analytics import DailyStat, SubjectProgress, WeeklyAnalytics, WeeklyFeedback
-from app.services import ai_service
+from app.schemas.analytics import DailyStat, SubjectProgress, WeeklyAnalytics
 from app.services.session_service import refresh_overdue
 
 
@@ -98,13 +97,3 @@ def _store_snapshot(db: Session, user, a: WeeklyAnalytics) -> None:
     row.total_study_minutes, row.completed_tasks = a.total_study_minutes, a.completed_tasks
     row.pending_tasks, row.missed_tasks, row.completion_rate = a.pending_tasks, a.missed_tasks, a.completion_rate
     db.commit()
-
-
-def weekly_feedback(db: Session, user, week_of: date | None = None) -> WeeklyFeedback:
-    summary = weekly_analytics(db, user, week_of)
-    row = db.scalar(select(WeeklyProgress).where(WeeklyProgress.user_id == user.id, WeeklyProgress.week_start == summary.week_start))
-    text = row.ai_feedback if row else None
-    return WeeklyFeedback(
-        week_start=summary.week_start, status="available" if text else "pending_ai_integration",
-        ai_available=ai_service.ai_is_available(), feedback=text, summary=summary,
-    )

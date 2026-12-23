@@ -47,6 +47,18 @@ def _order(subjects: list[Subject], priority: str) -> list[Subject]:
     return sorted(subjects, key=lambda s: (-s.hours_per_week, s.name))
 
 
+def _has_capacity(busy, load, start, days, hours_per_day, ws, we, now) -> bool:
+    """True if at least one day still has room for a 30-minute session inside the study window."""
+    for offset in range(days):
+        day = start + timedelta(days=offset)
+        if hours_per_day * 60 - load[day] < 30:
+            continue
+        earliest = now.hour * 60 + now.minute if day == now.date() else None
+        if find_free_start(busy[day], 30, ws, we, earliest=earliest) is not None:
+            return True
+    return False
+
+
 def generate_plan(db: Session, user, req: PlanGenerateRequest) -> PlanGenerateResponse:
     cfg = get_settings()
     subjects = _load_subjects(db, user, req.subject_ids)
@@ -59,25 +71,29 @@ def generate_plan(db: Session, user, req: PlanGenerateRequest) -> PlanGenerateRe
     end = start + timedelta(days=req.days - 1)
     busy, load = _busy_map(db, user, start, end)
     ordered = _order(subjects, req.priority)
+    ws, we, pref = parse_hhmm(cfg.study_day_start), parse_hhmm(cfg.study_day_end), parse_hhmm(cfg.preferred_start)
+    dur = req.session_minutes or cfg.session_minutes
+    now = clock.now()
 
     if req.use_ai:
-        payload = ai_service.AITimetableInput(
-            subjects=[ai_service.AISubjectInfo(subject_id=s.id, name=s.name, exam_date=s.exam_date,
-                                               weak_topics=s.topic_list, hours_per_week=s.hours_per_week) for s in ordered],
-            hours_per_day=req.hours_per_day, priority=req.priority, start_date=start, days=req.days,
-            study_window_start=cfg.study_day_start, study_window_end=cfg.study_day_end,
-            session_minutes=cfg.session_minutes,
-            busy_slots=[{"date": d.isoformat(), "start": from_min(a).isoformat(), "end": from_min(b).isoformat()}
-                        for d, slots in busy.items() for a, b in slots],
-        )
+        # Configuration problems are reported first; the capacity check avoids a pointless (billable) AI call.
         provider = ai_service.get_ai_provider()
-        raw = ai_service.call_with_retry(lambda: provider.generate_timetable(payload))
-        sessions = ai_service.validate_timetable(raw, {s.id for s in subjects}, {s.id: s.name for s in subjects})
-        return PlanGenerateResponse(generator="ai", sessions=sessions, warnings=[],
-                                    total_hours=round(sum(_minutes(s) for s in sessions) / 60, 1))
+        if not _has_capacity(busy, load, start, req.days, req.hours_per_day, ws, we, now):
+            raise BusinessRuleError(
+                "No study hours are available in the selected period. Free some time, add days, or increase the hours per day.",
+                code="NO_AVAILABLE_STUDY_HOURS",
+            )
+        ctx = ai_service.TimetableContext(subjects={s.id: s for s in subjects}, busy=busy, load=load, start=start, end=end,
+                                          hours_per_day=req.hours_per_day, window=(ws, we), now=now)
+        payload = ai_service.build_timetable_input(ctx, ordered, req.priority, dur, req.break_minutes)
+        ai_service.consume_quota(user.id)
+        output = ai_service.request_timetable(provider, payload)
+        sessions = ai_service.validate_timetable(output, ctx)
+        return PlanGenerateResponse(
+            generator="ai", provider=provider.name, model=provider.model, notes=output.notes, sessions=sessions,
+            warnings=[], total_hours=round(sum(_minutes(s) for s in sessions) / 60, 1),
+        )
 
-    ws, we, pref, dur = parse_hhmm(cfg.study_day_start), parse_hhmm(cfg.study_day_end), parse_hhmm(cfg.preferred_start), cfg.session_minutes
-    now = clock.now()
     sessions: list[PlannedSession] = []
     warnings: list[str] = []
     topic_counter = defaultdict(int)
@@ -126,6 +142,18 @@ def save_plan(db: Session, user, req: PlanSaveRequest) -> PlanSaveResponse:
             owned[item.subject_id] = get_owned(db, Subject, item.subject_id, user, "Subject")
         if (item.session_date, item.start_time) < (now.date(), now.time()):
             raise BusinessRuleError("Study sessions cannot be scheduled in the past.", code="SESSION_IN_PAST")
+
+    ws, we = parse_hhmm(get_settings().study_day_start), parse_hhmm(get_settings().study_day_end)
+    invalid = []
+    for item in req.sessions:
+        a, b = to_min(item.start_time), to_min(item.end_time)
+        if a < ws or b > we:
+            invalid.append({"date": item.session_date.isoformat(), "start": item.start_time.isoformat(), "problem": "outside study hours"})
+        elif not 15 <= b - a <= 180:
+            invalid.append({"date": item.session_date.isoformat(), "start": item.start_time.isoformat(), "problem": "duration must be 15-180 minutes"})
+    if invalid:
+        raise BusinessRuleError("Some sessions are outside your study hours or have an invalid length.",
+                                code="INVALID_SESSION_TIME", details=invalid)
 
     dates = [s.session_date for s in req.sessions]
     busy, _ = _busy_map(db, user, min(dates), max(dates))

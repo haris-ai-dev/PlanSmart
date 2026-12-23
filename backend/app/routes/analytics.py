@@ -7,7 +7,7 @@ from app.database import get_db
 from app.middleware.auth import get_current_user
 from app.models import User
 from app.schemas.analytics import WeeklyAnalytics, WeeklyFeedback
-from app.services import analytics_service
+from app.services import analytics_service, feedback_service
 
 router = APIRouter(tags=["Analytics & Feedback"])
 
@@ -19,5 +19,7 @@ def weekly(week_of: date | None = None, user: User = Depends(get_current_user), 
 
 
 @router.get("/feedback/weekly", response_model=WeeklyFeedback)
-def feedback(week_of: date | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return analytics_service.weekly_feedback(db, user, week_of)
+def feedback(week_of: date | None = None, refresh: bool = False,
+             user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Stored AI report for the week. Generated on first request; `refresh=true` forces a new AI request."""
+    return feedback_service.get_weekly_feedback(db, user, week_of, refresh)

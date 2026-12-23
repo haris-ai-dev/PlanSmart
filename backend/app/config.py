@@ -1,7 +1,9 @@
 """Application configuration loaded from environment variables / backend/.env."""
 from functools import lru_cache
 
-from pydantic import model_validator
+from typing import Literal
+
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,10 +27,15 @@ class Settings(BaseSettings):
     preferred_start: str = "16:00"
     session_minutes: int = 60
 
-    # AI (implemented in Phase 7). Keys must only come from the environment.
-    ai_provider: str = "none"  # none | groq | gemini
-    groq_api_key: str | None = None
-    gemini_api_key: str | None = None
+    # AI provider (Phase 7). The key must only ever come from the environment / backend/.env.
+    ai_provider: Literal["none", "groq", "gemini"] = "none"
+    ai_model: str | None = None
+    ai_api_key: SecretStr | None = None
+    ai_timeout_seconds: float = 30.0
+    ai_max_retries: int = 2
+    ai_retry_backoff_seconds: float = 1.0
+    ai_max_output_tokens: int = 4096
+    ai_max_requests_per_hour: int = 30
 
     @model_validator(mode="after")
     def _check_secret(self):
@@ -36,6 +43,15 @@ class Settings(BaseSettings):
         if self.environment == "production" and weak:
             raise ValueError("SECRET_KEY must be a random value of at least 32 characters in production.")
         return self
+
+    @property
+    def resolved_ai_model(self) -> str:
+        defaults = {"groq": "llama-3.3-70b-versatile", "gemini": "gemini-2.5-flash"}
+        return (self.ai_model or "").strip() or defaults.get(self.ai_provider, "")
+
+    @property
+    def ai_key_value(self) -> str:
+        return self.ai_api_key.get_secret_value().strip() if self.ai_api_key else ""
 
     @property
     def cors_origin_list(self) -> list[str]:

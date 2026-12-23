@@ -61,6 +61,28 @@ class AIServiceUnavailableError(AppError):
         super().__init__(message, headers={"Retry-After": str(retry_after)})
 
 
+class AIConfigurationError(AppError):
+    """Missing/invalid AI key, unknown model or provider not configured."""
+
+    status_code = 503
+    code = "AI_NOT_CONFIGURED"
+
+
+class AIRateLimitedError(AppError):
+    status_code = 429
+    code = "AI_RATE_LIMITED"
+
+    def __init__(self, message: str, retry_after: int = 60, code: str | None = None):
+        super().__init__(message, code=code, headers={"Retry-After": str(retry_after)})
+
+
+class AIInvalidResponseError(AppError):
+    """The AI answered, but the answer failed validation and was rejected."""
+
+    status_code = 502
+    code = "AI_INVALID_RESPONSE"
+
+
 def _body(code: str, message: str, details=None) -> dict:
     return {"error": {"code": code, "message": message, "details": details}}
 
