@@ -73,3 +73,62 @@ def subject(client, auth):
         "hours_per_week": 8, "exam_date": "2030-03-20"})
     assert res.status_code == 201, res.text
     return res.json()
+
+
+# ---- AI test support ---------------------------------------------------------
+import json  # noqa: E402
+
+import httpx  # noqa: E402
+
+from app.config import get_settings  # noqa: E402
+from app.services import ai_client, ai_service  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _isolated_ai_settings(monkeypatch):
+    """Tests never use a real .env key: AI is 'none' unless a test enables it."""
+    monkeypatch.setenv("AI_PROVIDER", "none")
+    monkeypatch.setenv("AI_API_KEY", "")
+    monkeypatch.setenv("AI_RETRY_BACKOFF_SECONDS", "0")
+    get_settings.cache_clear()
+    ai_service.reset_usage()
+    yield
+    get_settings.cache_clear()
+    ai_service.reset_usage()
+
+
+class AIMock:
+    """Stands in for the provider's HTTP API and records every request."""
+
+    def __init__(self):
+        self.calls = []
+        self.responder = None
+
+    def __call__(self, request: httpx.Request):
+        self.calls.append(request)
+        return self.responder(request)
+
+    def prompt(self, index=-1) -> str:
+        body = json.loads(self.calls[index].content)
+        return json.dumps(body)
+
+
+def enable_ai(monkeypatch, provider="groq", **extra):
+    monkeypatch.setenv("AI_PROVIDER", provider)
+    monkeypatch.setenv("AI_API_KEY", "test-key-123")
+    for key, value in extra.items():
+        monkeypatch.setenv(key.upper(), str(value))
+    get_settings.cache_clear()
+
+
+@pytest.fixture()
+def ai(monkeypatch):
+    enable_ai(monkeypatch)
+    mock = AIMock()
+    monkeypatch.setattr(ai_client, "_TRANSPORT", httpx.MockTransport(mock))
+    return mock
+
+
+def groq_reply(content):
+    text = content if isinstance(content, str) else json.dumps(content)
+    return httpx.Response(200, json={"choices": [{"message": {"content": text}, "finish_reason": "stop"}], "usage": {"total_tokens": 50}})

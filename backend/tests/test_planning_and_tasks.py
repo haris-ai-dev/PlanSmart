@@ -2,7 +2,7 @@ from datetime import datetime
 
 
 def generate(client, auth, **overrides):
-    body = {"hours_per_day": 2, "days": 3, "priority": "exam", **overrides}
+    body = {"hours_per_day": 2, "days": 3, "priority": "exam", "use_ai": False, **overrides}
     return client.post("/api/study-plans/generate", headers=auth, json=body)
 
 
@@ -44,14 +44,14 @@ def test_regenerating_avoids_existing_sessions(client, auth, subject):
 
 def test_no_available_hours_returns_business_error(client, auth, subject, fake_clock):
     fake_clock.set(datetime(2030, 3, 4, 23, 30))
-    res = client.post("/api/study-plans/generate", headers=auth, json={"hours_per_day": 1, "days": 1, "start_date": "2030-03-04"})
+    res = client.post("/api/study-plans/generate", headers=auth, json={"hours_per_day": 1, "days": 1, "start_date": "2030-03-04", "use_ai": False})
     assert res.status_code == 422 and res.json()["error"]["code"] == "NO_AVAILABLE_STUDY_HOURS"
 
 
-def test_ai_generation_degrades_gracefully(client, auth, subject):
+def test_ai_generation_reports_missing_configuration(client, auth, subject):
     res = generate(client, auth, use_ai=True)
     assert res.status_code == 503
-    assert res.json()["error"]["code"] == "AI_SERVICE_UNAVAILABLE" and "retry-after" in res.headers
+    assert res.json()["error"]["code"] == "AI_NOT_CONFIGURED"
 
 
 def test_save_rejects_past_sessions_and_foreign_subjects(client, auth, other_auth, subject):
