@@ -1,28 +1,49 @@
-import { useMemo, useState } from "react";
-import { Alert, Button, Card, CardHeader, EmptyState } from "../components/ui.jsx";
+import { useState } from "react";
+import { Alert, Button, Card, CardBody, CardHeader, EmptyState, ErrorState, Select, Spinner } from "../components/ui.jsx";
+import useAsync from "../hooks/useAsync.js";
 import { useStudyData } from "../hooks/useStudyData.jsx";
-import { findSlots, proposeReschedule, byDateTime } from "../utils/schedule";
+import * as scheduleService from "../services/scheduleService.js";
+import { getErrorMessage } from "../services/errors.js";
+import { byDateTime } from "../utils/schedule";
 import { formatDate } from "../utils/dates";
 
-const when = (date, start, end) => `${formatDate(date, { weekday: "short", day: "numeric", month: "short" })}, ${start}–${end}`;
+const when = (date, start, end) =>
+  `${formatDate(date, { weekday: "short", day: "numeric", month: "short" })}, ${start.slice(0, 5)}${end ? `–${end.slice(0, 5)}` : ""}`;
 
 export default function Rescheduler() {
-  const { tasks, getSubject, rescheduleTasks } = useStudyData();
-  const [done, setDone] = useState(null);
+  const { tasks, refresh } = useStudyData();
+  const [daysAhead, setDaysAhead] = useState("7");
+  const [applying, setApplying] = useState(false);
+  const [result, setResult] = useState(null);
+  const [actionError, setActionError] = useState(null);
 
-  const missed = useMemo(() => tasks.filter((t) => t.status === "missed").sort(byDateTime), [tasks]);
+  const missed = tasks.filter((t) => t.status === "missed" && t.hasTime).sort(byDateTime);
   const pending = tasks.filter((t) => t.status === "pending").length;
-  const slots = useMemo(() => findSlots(tasks), [tasks]);
-  const proposals = useMemo(() => proposeReschedule(missed, slots), [missed, slots]);
+  // The backend decides every proposed move (dry run); nothing is changed until the student confirms.
+  const preview = useAsync(() => scheduleService.reschedule(Number(daysAhead), true), [daysAhead, missed.length]);
 
-  const apply = () => {
-    rescheduleTasks(proposals);
-    setDone(`${proposals.length} session${proposals.length === 1 ? "" : "s"} moved to new slots.`);
+  const apply = async () => {
+    if (applying) return;
+    setApplying(true);
+    setActionError(null);
+    try {
+      const res = await scheduleService.reschedule(Number(daysAhead), false);
+      setResult(res);
+      await refresh();
+    } catch (err) {
+      setActionError(getErrorMessage(err, "The sessions could not be rescheduled."));
+    } finally {
+      setApplying(false);
+    }
   };
+
+  const proposals = preview.data?.rescheduled ?? [];
+  const unplaced = preview.data?.unscheduled ?? [];
 
   return (
     <div className="space-y-6">
-      {done && <Alert type="success">{done}</Alert>}
+      {result && <Alert type={result.rescheduled.length ? "success" : "info"}>{result.message}</Alert>}
+      {actionError && <Alert type="error">{actionError}</Alert>}
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader title="Missed sessions" description={`${pending} other sessions are still pending`} />
@@ -34,7 +55,7 @@ export default function Rescheduler() {
                 <li key={t.id} className="px-5 py-3 text-sm">
                   <p className="font-medium">{t.title}</p>
                   <p className="text-xs text-muted">
-                    {getSubject(t.subjectId)?.name} · was {when(t.date, t.start, t.end)}
+                    {t.subjectName} · was {when(t.date, t.start, t.end)}
                   </p>
                 </li>
               ))}
@@ -42,31 +63,43 @@ export default function Rescheduler() {
           )}
         </Card>
         <Card>
-          <CardHeader title="Available study slots" description="Free two-hour windows in the next 5 days" />
-          {slots.length === 0 ? (
-            <EmptyState title="No free slots" message="Your next 5 days are fully booked. Clear a session in the calendar to free a slot." />
-          ) : (
-            <ul className="max-h-72 divide-y divide-line overflow-y-auto">
-              {slots.map((s, i) => (
-                <li key={i} className="px-5 py-2.5 text-sm">
-                  {when(s.date, s.start, s.end)}
-                </li>
+          <CardHeader title="Rescheduling window" description="Sessions are placed in free time inside your study hours." />
+          <CardBody className="space-y-4">
+            <Select id="daysAhead" label="Look for free slots in the next" value={daysAhead} onChange={(e) => { setDaysAhead(e.target.value); setResult(null); }}>
+              {[3, 7, 14].map((d) => (
+                <option key={d} value={d}>
+                  {d} days
+                </option>
               ))}
-            </ul>
-          )}
+            </Select>
+            {unplaced.length > 0 && (
+              <div className="space-y-2">
+                {unplaced.map((u) => (
+                  <Alert key={u.session_id} type="error">
+                    <strong>{u.topic}:</strong> {u.reason}
+                  </Alert>
+                ))}
+              </div>
+            )}
+          </CardBody>
         </Card>
       </div>
+
       <Card>
         <CardHeader
           title="Proposed timetable changes"
           action={
-            <Button size="sm" disabled={proposals.length === 0} onClick={apply}>
+            <Button size="sm" loading={applying} disabled={proposals.length === 0 || preview.loading} onClick={apply}>
               Reschedule {proposals.length || ""} session{proposals.length === 1 ? "" : "s"}
             </Button>
           }
         />
-        {proposals.length === 0 ? (
-          <EmptyState title="No changes proposed" message="Proposed moves for missed sessions will appear here." />
+        {preview.loading && !preview.data ? (
+          <Spinner label="Checking free slots..." />
+        ) : preview.error ? (
+          <ErrorState message={preview.error} onRetry={preview.reload} />
+        ) : proposals.length === 0 ? (
+          <EmptyState title="No changes proposed" message={preview.data?.message ?? "Proposed moves for missed sessions will appear here."} />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[560px] text-left text-sm">
@@ -79,10 +112,13 @@ export default function Rescheduler() {
               </thead>
               <tbody className="divide-y divide-line">
                 {proposals.map((p) => (
-                  <tr key={p.task.id}>
-                    <td className="px-5 py-3 font-medium">{p.task.title}</td>
-                    <td className="px-3 py-3 text-muted">{when(p.task.date, p.task.start, p.task.end)}</td>
-                    <td className="px-5 py-3">{when(p.date, p.start, p.end)}</td>
+                  <tr key={p.session_id}>
+                    <td className="px-5 py-3">
+                      <span className="font-medium">{p.topic}</span>
+                      <span className="block text-xs text-muted">{p.subject_name}</span>
+                    </td>
+                    <td className="px-3 py-3 text-muted">{when(p.from_date, p.from_start)}</td>
+                    <td className="px-5 py-3">{when(p.to_date, p.to_start, p.to_end)}</td>
                   </tr>
                 ))}
               </tbody>

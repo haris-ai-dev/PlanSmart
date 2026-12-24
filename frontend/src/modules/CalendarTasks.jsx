@@ -4,6 +4,8 @@ import dayGridPlugin from "@fullcalendar/daygrid";
 import timeGridPlugin from "@fullcalendar/timegrid";
 import interactionPlugin from "@fullcalendar/interaction";
 import { Badge, Button, Card, CardHeader, EmptyState, STATUS } from "../components/ui.jsx";
+import { useToast } from "../components/Toast.jsx";
+import { getErrorMessage } from "../services/errors.js";
 import TaskRow from "../components/TaskRow.jsx";
 import Rescheduler from "./Rescheduler.jsx";
 import { useStudyData } from "../hooks/useStudyData.jsx";
@@ -13,7 +15,9 @@ import { formatDate } from "../utils/dates";
 const FILTERS = ["all", "pending", "completed", "missed"];
 
 export default function CalendarTasks() {
-  const { tasks, getSubject, setTaskStatus } = useStudyData();
+  const { tasks, setTaskStatus } = useStudyData();
+  const notify = useToast();
+  const [updating, setUpdating] = useState(false);
   const [tab, setTab] = useState("calendar");
   const [filter, setFilter] = useState("all");
   const [selectedId, setSelectedId] = useState(null);
@@ -24,14 +28,28 @@ export default function CalendarTasks() {
     () => tasks.filter((t) => filter === "all" || t.status === filter).sort(byDateTime),
     [tasks, filter]
   );
-  const events = tasks.map((t) => ({
-    id: String(t.id),
-    title: t.title,
-    start: `${t.date}T${t.start}`,
-    end: `${t.date}T${t.end}`,
-    backgroundColor: STATUS[t.status].color,
-    borderColor: STATUS[t.status].color,
-  }));
+  const changeStatus = async (task, status) => {
+    setUpdating(true);
+    try {
+      await setTaskStatus(task.id, status);
+    } catch (err) {
+      notify("error", getErrorMessage(err, "The task could not be updated."));
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const events = tasks
+    .filter((t) => t.date)
+    .map((t) => ({
+      id: String(t.id),
+      title: t.title,
+      start: t.hasTime ? `${t.date}T${t.start}` : t.date,
+      end: t.hasTime ? `${t.date}T${t.end}` : undefined,
+      allDay: !t.hasTime,
+      backgroundColor: STATUS[t.status].color,
+      borderColor: STATUS[t.status].color,
+    }));
 
   return (
     <div>
@@ -90,17 +108,18 @@ export default function CalendarTasks() {
                 <CardHeader title="Session details" action={<Badge status={selected.status} />} />
                 <div className="space-y-1 p-5 text-sm">
                   <p className="font-medium">{selected.title}</p>
-                  <p className="text-muted">{getSubject(selected.subjectId)?.name}</p>
+                  <p className="text-muted">{selected.subjectName}</p>
                   <p className="text-muted">
-                    {formatDate(selected.date)}, {selected.start}–{selected.end}
+                    {selected.date ? formatDate(selected.date) : "No date"}
+                    {selected.hasTime && `, ${selected.start}–${selected.end}`}
                   </p>
                   <div className="pt-3">
                     {selected.status === "completed" ? (
-                      <Button size="sm" variant="secondary" onClick={() => setTaskStatus(selected.id, "pending")}>
+                      <Button size="sm" variant="secondary" loading={updating} onClick={() => changeStatus(selected, "pending")}>
                         Mark as pending
                       </Button>
                     ) : (
-                      <Button size="sm" onClick={() => setTaskStatus(selected.id, "completed")}>
+                      <Button size="sm" loading={updating} onClick={() => changeStatus(selected, "completed")}>
                         Mark as completed
                       </Button>
                     )}

@@ -1,55 +1,73 @@
-import { createContext, useContext, useMemo, useState } from "react";
-
-// Temporary browser-only accounts. Replaced by FastAPI authentication in Phase 6/8.
-const USERS_KEY = "plansmart_users";
-const SESSION_KEY = "plansmart_session";
-
-const read = (key, fallback) => {
-  try {
-    return JSON.parse(localStorage.getItem(key)) ?? fallback;
-  } catch {
-    return fallback;
-  }
-};
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import * as authService from "../services/authService.js";
+import { clearToken, getToken, setToken } from "../services/token.js";
+import { getErrorMessage, getErrorStatus } from "../services/errors.js";
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => read(SESSION_KEY, null));
+  const [user, setUser] = useState(null);
+  const [ready, setReady] = useState(!getToken());
+  const [bootError, setBootError] = useState(null);
+  const [notice, setNotice] = useState(null);
 
-  const startSession = (u) => {
-    const session = { name: u.name, email: u.email };
-    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    setUser(session);
-  };
-
-  const register = ({ name, email, password }) => {
-    const users = read(USERS_KEY, []);
-    const mail = email.trim().toLowerCase();
-    if (users.some((u) => u.email === mail)) {
-      return { ok: false, error: "An account with this email already exists. Sign in instead." };
+  // Restore the session: validate the stored token with the backend.
+  const boot = useCallback(() => {
+    if (!getToken()) {
+      setReady(true);
+      return;
     }
-    const account = { name: name.trim(), email: mail, password };
-    localStorage.setItem(USERS_KEY, JSON.stringify([...users, account]));
-    startSession(account);
-    return { ok: true };
+    setBootError(null);
+    authService
+      .me()
+      .then(setUser)
+      .catch((err) => {
+        if (getErrorStatus(err) === 401) clearToken();
+        else setBootError(getErrorMessage(err));
+      })
+      .finally(() => setReady(true));
+  }, []);
+
+  useEffect(boot, [boot]);
+
+  // Fired by the Axios client when the backend rejects the token (expired or invalid).
+  useEffect(() => {
+    const onExpired = () => {
+      setUser(null);
+      setNotice("Your session has expired. Please sign in again.");
+    };
+    window.addEventListener("plansmart:unauthorized", onExpired);
+    return () => window.removeEventListener("plansmart:unauthorized", onExpired);
+  }, []);
+
+  const startSession = (res) => {
+    setToken(res.access_token);
+    setUser(res.user);
+    setNotice(null);
   };
 
-  const login = ({ email, password }) => {
-    const account = read(USERS_KEY, []).find(
-      (u) => u.email === email.trim().toLowerCase() && u.password === password
-    );
-    if (!account) return { ok: false, error: "Email or password is incorrect." };
-    startSession(account);
-    return { ok: true };
-  };
-
-  const logout = () => {
-    localStorage.removeItem(SESSION_KEY);
-    setUser(null);
-  };
-
-  const value = useMemo(() => ({ user, register, login, logout }), [user]);
+  const value = useMemo(
+    () => ({
+      user,
+      ready,
+      bootError,
+      notice,
+      retryBoot: boot,
+      register: async (data) => startSession(await authService.register(data)),
+      login: async (data) => startSession(await authService.login(data)),
+      logout: async () => {
+        try {
+          await authService.logout();
+        } catch {
+          /* the token is discarded either way */
+        }
+        clearToken();
+        setUser(null);
+        setNotice(null);
+      },
+    }),
+    [user, ready, bootError, notice, boot]
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

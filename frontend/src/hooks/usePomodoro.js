@@ -1,14 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-export default function usePomodoro(focusMin, breakMin) {
+/** Pomodoro countdown. `onFocusComplete(minutes)` fires once each time a focus session finishes. */
+export default function usePomodoro(focusMin, breakMin, onFocusComplete) {
   const [mode, setMode] = useState("focus");
   const [running, setRunning] = useState(false);
-  const [completed, setCompleted] = useState(0);
   const [notice, setNotice] = useState(null);
   const total = (mode === "focus" ? focusMin : breakMin) * 60;
   const [remaining, setRemaining] = useState(total);
+  const callback = useRef(onFocusComplete);
+  callback.current = onFocusComplete;
 
-  // Re-sync the display when durations or mode change while idle.
   useEffect(() => {
     if (!running) setRemaining(total);
   }, [total]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -23,22 +24,21 @@ export default function usePomodoro(focusMin, breakMin) {
     if (running && remaining <= 0) {
       setRunning(false);
       if (mode === "focus") {
-        setCompleted((c) => c + 1);
         setNotice("Focus session complete. Take a break.");
         setMode("break");
+        callback.current?.(focusMin);
       } else {
         setNotice("Break is over. Start your next focus session.");
         setMode("focus");
       }
     }
-  }, [remaining, running, mode]);
+  }, [remaining, running, mode, focusMin]);
 
   return {
     mode,
     running,
     remaining: Math.max(remaining, 0),
     total,
-    completed,
     notice,
     start: () => {
       setNotice(null);
