@@ -29,7 +29,9 @@ class Settings(BaseSettings):
 
     # AI provider (Phase 7). The key must only ever come from the environment / backend/.env.
     ai_provider: Literal["none", "groq", "gemini"] = "none"
-    ai_model: str | None = None
+    ai_model: str | None = None  # generic model; ignored if it belongs to a different provider
+    groq_model: str | None = None  # optional per-provider overrides (take priority over AI_MODEL)
+    gemini_model: str | None = None
     ai_api_key: SecretStr | None = None
     ai_timeout_seconds: float = 30.0
     ai_max_retries: int = 2
@@ -44,10 +46,34 @@ class Settings(BaseSettings):
             raise ValueError("SECRET_KEY must be a random value of at least 32 characters in production.")
         return self
 
+    @staticmethod
+    def _model_fits(provider: str, model: str) -> bool:
+        """True if `model` looks like a model of `provider` (Gemini ids start with gemini/gemma)."""
+        name = model.lower().removeprefix("models/")
+        if provider == "gemini":
+            return name.startswith(("gemini", "gemma"))
+        if provider == "groq":
+            return not name.startswith(("gemini", "models/"))
+        return True
+
     @property
     def resolved_ai_model(self) -> str:
+        """Model for the ACTIVE provider only: provider-specific setting, then a compatible AI_MODEL, then the default."""
         defaults = {"groq": "llama-3.3-70b-versatile", "gemini": "gemini-2.5-flash"}
-        return (self.ai_model or "").strip() or defaults.get(self.ai_provider, "")
+        specific = {"groq": self.groq_model, "gemini": self.gemini_model}.get(self.ai_provider)
+        for candidate in (specific, self.ai_model):
+            model = (candidate or "").strip()
+            if model and self._model_fits(self.ai_provider, model):
+                return model.removeprefix("models/") if self.ai_provider == "gemini" else model
+        return defaults.get(self.ai_provider, "")
+
+    @property
+    def ai_model_ignored(self) -> str | None:
+        """The AI_MODEL value skipped because it belongs to another provider (None if it is used)."""
+        model = (self.ai_model or "").strip()
+        if model and self.ai_provider != "none" and not self._model_fits(self.ai_provider, model):
+            return model
+        return None
 
     @property
     def ai_key_value(self) -> str:

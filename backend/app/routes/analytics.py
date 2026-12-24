@@ -19,7 +19,8 @@ def weekly(week_of: date | None = None, user: User = Depends(get_current_user), 
 
 
 @router.get("/feedback/weekly", response_model=WeeklyFeedback)
-def feedback(week_of: date | None = None, refresh: bool = False,
+def feedback(week_of: date | None = None, refresh: bool = False, generate: bool = True,
              user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Stored AI report for the week. Generated on first request; `refresh=true` forces a new AI request."""
-    return feedback_service.get_weekly_feedback(db, user, week_of, refresh)
+    """Stored AI report for the week. Generated on first request; `refresh=true` forces a new AI request.
+    `generate=false` only reads a stored report (404 FEEDBACK_NOT_GENERATED if none) and never calls the AI."""
+    return feedback_service.get_weekly_feedback(db, user, week_of, refresh, generate)

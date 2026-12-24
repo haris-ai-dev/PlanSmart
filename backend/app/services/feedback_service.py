@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core import clock
-from app.core.exceptions import BusinessRuleError
+from app.core.exceptions import BusinessRuleError, NotFoundError
 from app.models import WeeklyProgress
 from app.schemas.ai import AIFeedbackReport
 from app.schemas.analytics import WeeklyAnalytics, WeeklyFeedback
@@ -31,7 +31,8 @@ def _load(row: WeeklyProgress | None):
         return None
 
 
-def get_weekly_feedback(db: Session, user, week_of: date | None = None, refresh: bool = False) -> WeeklyFeedback:
+def get_weekly_feedback(db: Session, user, week_of: date | None = None, refresh: bool = False,
+                        generate: bool = True) -> WeeklyFeedback:
     # Reuses the existing analytics service; it also keeps the Weekly_Progress snapshot current.
     summary = analytics_service.weekly_analytics(db, user, week_of)
     row = db.scalar(select(WeeklyProgress).where(WeeklyProgress.user_id == user.id, WeeklyProgress.week_start == summary.week_start))
@@ -41,6 +42,10 @@ def get_weekly_feedback(db: Session, user, week_of: date | None = None, refresh:
     if stored and not refresh:
         report, meta = stored
         return _response(summary, report, meta, stale=meta.get("stats") != stats)
+
+    if not generate and not refresh:
+        # Read-only mode used by the dashboard: never triggers an AI request.
+        raise NotFoundError("No AI feedback has been generated for this week yet.", code="FEEDBACK_NOT_GENERATED")
 
     if not (summary.completed_tasks or summary.pending_tasks or summary.missed_tasks or summary.total_study_minutes):
         raise BusinessRuleError("There is no study activity for this week yet. Schedule or complete some study sessions first.",

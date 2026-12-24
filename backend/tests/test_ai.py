@@ -83,7 +83,7 @@ def test_groq_timetable_success_and_privacy(client, auth, subject, ai):
 
 
 def test_gemini_timetable_success(client, auth, subject, monkeypatch, ai):
-    enable_ai(monkeypatch, provider="gemini", ai_model="gemini-2.5-flash")
+    enable_ai(monkeypatch, provider="gemini")
 
     def respond(request):
         assert "gemini-2.5-flash:generateContent" in str(request.url) and "test-key-123" not in str(request.url)
@@ -305,3 +305,13 @@ def test_weekly_feedback_is_isolated_per_student(client, auth, other_auth, subje
     theirs = client.get("/api/feedback/weekly", headers=other_auth).json()
     assert mine["summary"]["completed_tasks"] == 1 and theirs["summary"]["completed_tasks"] == 0
     assert "Physics" not in ai.prompt(0) and "Data Structures" not in ai.prompt(1)
+
+
+def test_read_only_feedback_never_calls_ai(client, auth, subject, ai):
+    prepare_week(client, auth, subject)
+    ai.responder = lambda r: groq_reply(report())
+    missing = client.get("/api/feedback/weekly", headers=auth, params={"generate": False})
+    assert missing.status_code == 404 and missing.json()["error"]["code"] == "FEEDBACK_NOT_GENERATED" and ai.calls == []
+    client.get("/api/feedback/weekly", headers=auth)
+    stored = client.get("/api/feedback/weekly", headers=auth, params={"generate": False})
+    assert stored.status_code == 200 and len(ai.calls) == 1

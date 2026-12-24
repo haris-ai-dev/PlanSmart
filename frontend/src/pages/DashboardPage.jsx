@@ -1,13 +1,14 @@
 import { Link } from "react-router-dom";
 import { BookOpen, CalendarDays, Sparkles, Timer } from "lucide-react";
-import { Card, CardBody, CardHeader, EmptyState, PageHeader, ProgressBar, StatCard } from "../components/ui.jsx";
+import { Card, CardBody, CardHeader, EmptyState, ErrorState, PageHeader, ProgressBar, Spinner, StatCard } from "../components/ui.jsx";
 import TaskRow from "../components/TaskRow.jsx";
 import WeeklyChart from "../components/WeeklyChart.jsx";
+import useAsync from "../hooks/useAsync.js";
 import { useAuth } from "../hooks/useAuth.jsx";
 import { useStudyData } from "../hooks/useStudyData.jsx";
-import { weeklyStudy } from "../data/seed";
+import * as analyticsService from "../services/analyticsService.js";
 import { daysUntil, formatDate, todayISO } from "../utils/dates";
-import { byDateTime, hoursOf } from "../utils/schedule";
+import { byDateTime, formatMinutes, hoursOf } from "../utils/schedule";
 
 const ACTIONS = [
   { to: "/subjects", label: "Add a subject", icon: BookOpen },
@@ -19,20 +20,27 @@ const ACTIONS = [
 export default function DashboardPage() {
   const { user } = useAuth();
   const { tasks, subjects } = useStudyData();
+  const weekly = useAsync(() => analyticsService.weekly(), []);
+  // Read-only: the dashboard never triggers an AI request.
+  const feedback = useAsync(() => analyticsService.storedFeedback(), []);
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const today = tasks.filter((t) => t.date === todayISO()).sort(byDateTime);
   const doneToday = today.filter((t) => t.status === "completed");
-  const hoursDone = doneToday.reduce((n, t) => n + hoursOf(t), 0);
   const hoursPlanned = today.reduce((n, t) => n + hoursOf(t), 0);
-  const exams = [...subjects].filter((s) => daysUntil(s.examDate) >= 0).sort((a, b) => a.examDate.localeCompare(b.examDate));
+  const hoursDone = doneToday.reduce((n, t) => n + hoursOf(t), 0);
+  const exams = subjects.filter((s) => s.examDate && daysUntil(s.examDate) >= 0).sort((a, b) => a.examDate.localeCompare(b.examDate));
   const missed = tasks.filter((t) => t.status === "missed").length;
+  const todayStat = weekly.data?.daily.find((d) => d.date === todayISO());
 
-  const suggestions = [];
-  if (missed > 0) suggestions.push(`You have ${missed} missed session${missed > 1 ? "s" : ""}. Reschedule them from Calendar & Tasks.`);
-  if (exams[0]) suggestions.push(`${exams[0].name} is your nearest exam, in ${daysUntil(exams[0].examDate)} days. Focus on ${exams[0].weakTopics.split(",")[0]?.trim() || "revision"} first.`);
-  if (today.length === 0) suggestions.push("Nothing is planned for today. Generate a plan to fill your week.");
+  const alerts = [];
+  if (missed > 0) alerts.push(`You have ${missed} missed session${missed > 1 ? "s" : ""}. Reschedule them from Calendar & Tasks.`);
+  if (exams[0]) alerts.push(`${exams[0].name} is your nearest exam, in ${daysUntil(exams[0].examDate)} days.`);
+  if (today.length === 0) alerts.push("Nothing is planned for today. Generate a plan to fill your week.");
+  const recommendations = feedback.data?.report?.recommendations;
+
+  const chart = weekly.data?.daily.map((d) => ({ day: d.day, hours: Math.round((d.study_minutes / 60) * 10) / 10, target: Math.round((d.target_minutes / 60) * 10) / 10 }));
 
   return (
     <>
@@ -43,7 +51,7 @@ export default function DashboardPage() {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Sessions today" value={today.length} hint={`${doneToday.length} completed`} />
-        <StatCard label="Study hours today" value={`${hoursDone.toFixed(1)} h`} hint={`of ${hoursPlanned.toFixed(1)} h planned`} />
+        <StatCard label="Study time today" value={todayStat ? formatMinutes(todayStat.study_minutes) : "–"} hint={`${hoursPlanned.toFixed(1)} h planned`} />
         <StatCard label="Next exam" value={exams[0] ? `${daysUntil(exams[0].examDate)} days` : "None"} hint={exams[0]?.name} />
         <StatCard label="Missed sessions" value={missed} hint={missed ? "Needs rescheduling" : "All on track"} />
       </div>
@@ -90,25 +98,40 @@ export default function DashboardPage() {
 
         <Card className="lg:col-span-2">
           <CardHeader title="Weekly analytics" description="Hours studied per day against target" />
-          <CardBody>
-            <WeeklyChart data={weeklyStudy} />
-          </CardBody>
+          {weekly.loading && !weekly.data ? (
+            <Spinner />
+          ) : weekly.error ? (
+            <ErrorState title="Analytics unavailable" message={weekly.error} onRetry={weekly.reload} />
+          ) : (
+            <CardBody>
+              <WeeklyChart data={chart} />
+            </CardBody>
+          )}
         </Card>
 
         <div className="space-y-6">
           <Card>
-            <CardHeader title="AI suggestions" />
+            <CardHeader title={recommendations ? "AI suggestions" : "Study alerts"} />
             <CardBody>
-              {suggestions.length === 0 ? (
-                <p className="text-sm text-muted">You are on track. No suggestions right now.</p>
+              {feedback.loading ? (
+                <p className="text-sm text-muted">Loading...</p>
               ) : (
-                <ul className="space-y-3 text-sm">
-                  {suggestions.map((s) => (
-                    <li key={s} className="border-l-2 border-brand-600 pl-3">
-                      {s}
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <ul className="space-y-3 text-sm">
+                    {(recommendations ?? alerts).map((s) => (
+                      <li key={s} className="border-l-2 border-brand-600 pl-3">
+                        {s}
+                      </li>
+                    ))}
+                    {!recommendations && alerts.length === 0 && <li className="text-muted">You are on track.</li>}
+                  </ul>
+                  {!recommendations && (
+                    <p className="mt-4 text-xs text-muted">
+                      No AI feedback for this week yet.{" "}
+                      <Link to="/progress" className="font-medium text-brand-700 underline">Generate it in Progress</Link>.
+                    </p>
+                  )}
+                </>
               )}
             </CardBody>
           </Card>

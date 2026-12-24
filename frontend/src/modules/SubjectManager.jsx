@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
 import { Alert, Button, Card, CardBody, CardHeader, EmptyState, Input, Textarea } from "../components/ui.jsx";
 import { useStudyData } from "../hooks/useStudyData.jsx";
+import { getErrorMessage, getFieldErrors } from "../services/errors.js";
 import { daysUntil, formatDate, todayISO } from "../utils/dates";
 
 const EMPTY = { name: "", examDate: "", weakTopics: "", hoursPerWeek: "" };
@@ -23,6 +24,8 @@ export default function SubjectManager() {
   const [editingId, setEditingId] = useState(null);
   const [confirmId, setConfirmId] = useState(null);
   const [message, setMessage] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
 
   const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
 
@@ -32,37 +35,53 @@ export default function SubjectManager() {
     setEditingId(null);
   };
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     const found = validate(form);
     setErrors(found);
     if (Object.keys(found).length) {
       setMessage({ type: "error", text: "Fix the highlighted fields and try again." });
       return;
     }
-    const data = { ...form, name: form.name.trim(), hoursPerWeek: Number(form.hoursPerWeek) };
-    if (editingId) {
-      updateSubject(editingId, data);
-      setMessage({ type: "success", text: `${data.name} updated.` });
-    } else {
-      addSubject(data);
-      setMessage({ type: "success", text: `${data.name} added.` });
+    const data = { ...form, name: form.name.trim() };
+    setSubmitting(true);
+    try {
+      if (editingId) {
+        await updateSubject(editingId, data);
+        setMessage({ type: "success", text: `${data.name} updated.` });
+      } else {
+        await addSubject(data);
+        setMessage({ type: "success", text: `${data.name} added.` });
+      }
+      reset();
+    } catch (err) {
+      setErrors(getFieldErrors(err, { name: "name", exam_date: "examDate", hours_per_week: "hoursPerWeek" }));
+      setMessage({ type: "error", text: getErrorMessage(err) });
+    } finally {
+      setSubmitting(false);
     }
-    reset();
   };
 
   const edit = (s) => {
     setEditingId(s.id);
-    setForm({ name: s.name, examDate: s.examDate, weakTopics: s.weakTopics, hoursPerWeek: String(s.hoursPerWeek) });
+    setForm({ name: s.name, examDate: s.examDate ?? "", weakTopics: s.weakTopics, hoursPerWeek: String(s.hoursPerWeek) });
     setErrors({});
     setMessage(null);
   };
 
-  const remove = (s) => {
-    deleteSubject(s.id);
-    setConfirmId(null);
-    if (editingId === s.id) reset();
-    setMessage({ type: "success", text: `${s.name} deleted.` });
+  const remove = async (s) => {
+    setDeletingId(s.id);
+    try {
+      await deleteSubject(s.id);
+      setConfirmId(null);
+      if (editingId === s.id) reset();
+      setMessage({ type: "success", text: `${s.name} deleted.` });
+    } catch (err) {
+      setMessage({ type: "error", text: getErrorMessage(err) });
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   return (
@@ -77,7 +96,7 @@ export default function SubjectManager() {
             <Input id="hoursPerWeek" type="number" min="1" max="60" label="Available study hours per week" value={form.hoursPerWeek} onChange={set("hoursPerWeek")} error={errors.hoursPerWeek} />
             {message && <Alert type={message.type}>{message.text}</Alert>}
             <div className="flex gap-2">
-              <Button type="submit">{editingId ? "Save changes" : "Add subject"}</Button>
+              <Button type="submit" loading={submitting}>{editingId ? "Save changes" : "Add subject"}</Button>
               {editingId && (
                 <Button type="button" variant="secondary" onClick={reset}>
                   Cancel
@@ -118,10 +137,10 @@ export default function SubjectManager() {
                       <div className="flex justify-end gap-2">
                         {confirmId === s.id ? (
                           <>
-                            <Button size="sm" variant="danger" onClick={() => remove(s)}>
+                            <Button size="sm" variant="danger" loading={deletingId === s.id} onClick={() => remove(s)}>
                               Confirm delete
                             </Button>
-                            <Button size="sm" variant="secondary" onClick={() => setConfirmId(null)}>
+                            <Button size="sm" variant="secondary" disabled={deletingId === s.id} onClick={() => setConfirmId(null)}>
                               Cancel
                             </Button>
                           </>

@@ -17,15 +17,17 @@ from app.core.exceptions import (
 
 logger = logging.getLogger("plansmart.ai")
 _TRANSPORT: httpx.BaseTransport | None = None  # tests inject httpx.MockTransport here
-_MODEL_NAME = re.compile(r"^[A-Za-z0-9._/-]+$")
 
 
 class AIProvider(ABC):
     name = "base"
+    # Allowed characters in the model id. Groq ids contain "/" (e.g. openai/gpt-oss-120b); Gemini ids go
+    # into the request URL path, so "/" is not allowed there.
+    model_pattern = re.compile(r"^[A-Za-z0-9._\-]+$")
 
     def __init__(self, api_key: str, model: str, timeout: float, max_retries: int, backoff: float, max_tokens: int):
-        if not _MODEL_NAME.match(model):
-            raise AIConfigurationError(". Check backend/.env.", code="AI_CONFIGURATION_ERROR")
+        if not self.model_pattern.match(model):
+            raise AIConfigurationError("AI_MODEL contains invalid characters. Check backend/.env.", code="AI_CONFIGURATION_ERROR")
         self._api_key, self.model, self.timeout = api_key, model, timeout
         self.max_retries, self.backoff, self.max_tokens = max_retries, backoff, max_tokens
 
@@ -100,6 +102,7 @@ def _retry_after(resp: httpx.Response) -> float | None:
 
 class GroqProvider(AIProvider):
     name = "groq"
+    model_pattern = re.compile(r"^[A-Za-z0-9._\-]+(/[A-Za-z0-9._\-]+)?$")
     url = "https://api.groq.com/openai/v1/chat/completions"
 
     def _request(self, system, user):
@@ -156,6 +159,10 @@ def get_ai_provider() -> AIProvider:
     s = get_settings()
     if s.ai_provider == "none" or not s.ai_key_value:
         raise AIConfigurationError("AI is not configured on the server. Set AI_PROVIDER and AI_API_KEY in backend/.env.")
+    if s.ai_model_ignored:
+        logger.warning("AI_MODEL '%s' does not belong to provider '%s' and was ignored; using '%s'. "
+                       "Set %s_MODEL to choose a model for this provider.",
+                       s.ai_model_ignored, s.ai_provider, s.resolved_ai_model, s.ai_provider.upper())
     cls = {"groq": GroqProvider, "gemini": GeminiProvider}[s.ai_provider]
     return cls(s.ai_key_value, s.resolved_ai_model, s.ai_timeout_seconds, s.ai_max_retries,
                s.ai_retry_backoff_seconds, s.ai_max_output_tokens)

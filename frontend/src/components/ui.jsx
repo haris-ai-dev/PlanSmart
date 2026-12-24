@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Info } from "lucide-react";
+import { AlertCircle, CheckCircle2, Info, Loader2 } from "lucide-react";
 
 const cx = (...a) => a.filter(Boolean).join(" ");
 
@@ -28,9 +28,10 @@ const BUTTONS = {
   danger: "bg-white text-danger border-line hover:bg-red-50",
 };
 
-export function Button({ variant = "primary", size = "md", className = "", ...props }) {
+export function Button({ variant = "primary", size = "md", className = "", loading = false, children, disabled, ...props }) {
   return (
     <button
+      disabled={disabled || loading}
       className={cx(
         "inline-flex items-center justify-center gap-2 rounded-md border font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
         size === "sm" ? "px-3 py-1.5 text-sm" : "px-4 py-2 text-sm",
@@ -38,7 +39,33 @@ export function Button({ variant = "primary", size = "md", className = "", ...pr
         className
       )}
       {...props}
-    />
+    >
+      {loading && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
+      {children}
+    </button>
+  );
+}
+
+export function Spinner({ label = "Loading..." }) {
+  return (
+    <div role="status" className="flex items-center justify-center gap-2 px-6 py-10 text-sm text-muted">
+      <Loader2 size={18} className="animate-spin" aria-hidden="true" />
+      {label}
+    </div>
+  );
+}
+
+export function ErrorState({ message, onRetry, title = "Something went wrong" }) {
+  return (
+    <div role="alert" className="px-6 py-10 text-center">
+      <p className="font-medium">{title}</p>
+      <p className="mx-auto mt-1 max-w-md text-sm text-muted">{message}</p>
+      {onRetry && (
+        <Button variant="secondary" size="sm" className="mt-4" onClick={onRetry}>
+          Try again
+        </Button>
+      )}
+    </div>
   );
 }
 
