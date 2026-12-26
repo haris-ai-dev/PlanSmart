@@ -2,7 +2,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core import clock
-from app.core.exceptions import ConflictError, NotFoundError, BusinessRuleError
+from app.core.exceptions import BusinessRuleError, ConflictError
 from app.models import Exam, Subject
 from app.schemas.exam import ExamCreate, ExamUpdate
 from app.schemas.subject import SubjectCreate, SubjectUpdate

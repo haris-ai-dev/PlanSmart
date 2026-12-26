@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from app import models  # noqa: F401  (registers all tables on Base.metadata)
-from app.config import get_settings
+from app.config import get_settings, insecure_secret_warning
 from app.core.exceptions import register_exception_handlers
 from app.database import Base, engine
 from app.middleware.request_logging import RequestLoggingMiddleware
@@ -18,6 +18,9 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    warning = insecure_secret_warning(settings)
+    if warning:
+        logging.getLogger("plansmart").warning(warning)
     Base.metadata.create_all(bind=engine)
     yield
 

@@ -84,6 +84,13 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
 
+def insecure_secret_warning(settings: "Settings") -> str | None:
+    """Message to log at startup when the JWT secret is a placeholder (tokens could then be forged)."""
+    if settings.secret_key.startswith(("dev-only", "change-this")) or len(settings.secret_key) < 32:
+        return "SECRET_KEY is missing or a placeholder. Set a long random SECRET_KEY in backend/.env before sharing or deploying this app."
+    return None
+
+
 @lru_cache
 def get_settings() -> Settings:
     return Settings()

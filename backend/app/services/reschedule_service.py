@@ -50,8 +50,16 @@ def reschedule_missed(db: Session, user, req: RescheduleRequest) -> RescheduleRe
     for s in missed:
         dur = s.duration_minutes
         placed = False
+        deadline = s.subject.exam_date  # nearest upcoming exam: sessions must not be placed after it
+        if s.subject.exams_over:
+            unscheduled.append(UnscheduledItem(
+                session_id=s.id, topic=s.topic,
+                reason=f"The exam for {s.subject.name} has already taken place, so this session was not rescheduled."))
+            continue
         for offset in range(req.days_ahead + 1):
             day = today + timedelta(days=offset)
+            if deadline and day > deadline:
+                break
             if load[day] + dur > cap:
                 continue
             earliest = now.hour * 60 + now.minute if day == today else None
@@ -64,10 +72,12 @@ def reschedule_missed(db: Session, user, req: RescheduleRequest) -> RescheduleRe
             placed = True
             break
         if not placed:
+            where = (f"before your {s.subject.name} exam on {deadline.strftime('%d %b')}" if deadline
+                     else f"in the next {req.days_ahead} days")
             unscheduled.append(UnscheduledItem(
                 session_id=s.id, topic=s.topic,
                 reason=(f"No free {dur}-minute slot within your {user.daily_study_hours}-hour daily study limit "
-                        f"in the next {req.days_ahead} days. Increase your daily study hours or look further ahead."),
+                        f"{where}. Increase your daily study hours or free some time."),
             ))
 
     items = [
