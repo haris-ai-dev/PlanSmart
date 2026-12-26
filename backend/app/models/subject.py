@@ -29,5 +29,10 @@ class Subject(Base):
         return min(upcoming) if upcoming else None
 
     @property
+    def exams_over(self) -> bool:
+        """True when the subject has exams but none of them is still to come."""
+        return bool(self.exams) and self.exam_date is None
+
+    @property
     def topic_list(self) -> list[str]:
         return [t.strip() for t in self.weak_topics.split(",") if t.strip()]

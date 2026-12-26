@@ -132,3 +132,37 @@ def ai(monkeypatch):
 def groq_reply(content):
     text = content if isinstance(content, str) else json.dumps(content)
     return httpx.Response(200, json={"choices": [{"message": {"content": text}, "finish_reason": "stop"}], "usage": {"total_tokens": 50}})
+
+
+# ---- Phase 9: execution recorder -------------------------------------------------
+# Set P9_RECORD=1 to append every test that uses the `tc` fixture to phase9 results (JSON lines).
+import os  # noqa: E402
+import pathlib  # noqa: E402
+
+
+class CaseNotes:
+    def __init__(self):
+        self.notes: list[str] = []
+
+    def note(self, text: str):
+        self.notes.append(text)
+
+
+@pytest.fixture()
+def tc(request):
+    notes = CaseNotes()
+    request.node._p9 = notes
+    return notes
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    report = outcome.get_result()
+    notes = getattr(item, "_p9", None)
+    if report.when == "call" and notes is not None and os.environ.get("P9_RECORD"):
+        path = pathlib.Path(os.environ.get("P9_RESULTS", "phase9_results_pytest.jsonl"))
+        record = {"test": item.name, "status": "Pass" if report.passed else "Fail",
+                  "actual": " | ".join(notes.notes), "error": None if report.passed else str(report.longrepr)[-400:]}
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record) + "\n")

@@ -65,6 +65,13 @@ def generate_plan(db: Session, user, req: PlanGenerateRequest) -> PlanGenerateRe
     if not subjects:
         raise BusinessRuleError("Add at least one subject before generating a study plan.", code="NO_SUBJECTS")
 
+    skipped = [x for x in subjects if x.exams_over]
+    subjects = [x for x in subjects if not x.exams_over]
+    if not subjects:
+        raise BusinessRuleError("The exams for the selected subjects have already taken place. Add a new exam date to plan for them again.",
+                                code="EXAMS_OVER")
+    notes = [f"{x.name} was skipped because its exam has already taken place." for x in skipped]
+
     start = req.start_date or clock.today() + timedelta(days=1)
     if start < clock.today():
         raise BusinessRuleError("The plan cannot start in the past.", code="START_DATE_IN_PAST")
@@ -74,6 +81,9 @@ def generate_plan(db: Session, user, req: PlanGenerateRequest) -> PlanGenerateRe
     ws, we, pref = parse_hhmm(cfg.study_day_start), parse_hhmm(cfg.study_day_end), parse_hhmm(cfg.preferred_start)
     dur = req.session_minutes or cfg.session_minutes
     now = clock.now()
+    if all(x.exam_date and x.exam_date < start for x in subjects):
+        raise BusinessRuleError("The exams for the selected subjects are before the plan start date. Choose an earlier start date or add new exams.",
+                                code="EXAMS_BEFORE_PLAN_START")
 
     if req.use_ai:
         # Configuration problems are reported first; the capacity check avoids a pointless (billable) AI call.
@@ -91,11 +101,11 @@ def generate_plan(db: Session, user, req: PlanGenerateRequest) -> PlanGenerateRe
         sessions = ai_service.validate_timetable(output, ctx)
         return PlanGenerateResponse(
             generator="ai", provider=provider.name, model=provider.model, notes=output.notes, sessions=sessions,
-            warnings=[], total_hours=round(sum(_minutes(s) for s in sessions) / 60, 1),
+            warnings=notes, total_hours=round(sum(_minutes(s) for s in sessions) / 60, 1),
         )
 
     sessions: list[PlannedSession] = []
-    warnings: list[str] = []
+    warnings: list[str] = list(notes)
     topic_counter = defaultdict(int)
     pointer = 0
 
